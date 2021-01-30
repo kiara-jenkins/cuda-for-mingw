@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <math.h>
 
 #include "nvrtc_wrap.h"
@@ -16,6 +17,13 @@ const char * vectorAdd_kernel_src =
 "int i = blockDim.x * blockIdx.x + threadIdx.x;\n"
 "if	( i < numElements ) {\n"
 	"C[i] = A[i] + B[i];\n"
+	"}\n"
+"}\n"
+"extern \"C\" __global__ void vectorSub(const float *A, const float *B, float *C, int numElements)\n"
+"{\n"
+"int i = blockDim.x * blockIdx.x + threadIdx.x;\n"
+"if	( i < numElements ) {\n"
+	"C[i] = A[i] - B[i];\n"
 	"}\n"
 "}\n";
 
@@ -38,13 +46,19 @@ CW_wait_sync_type CW_wait_sync;
 // import all functions
 int CW_DLL_import( const char * dll_name )
 {
+struct stat dll_stat;
+if 	( stat( dll_name, &dll_stat ) )
+	{
+	DLL_last_error = "DLL file not found\n";
+	return 1;
+	}
 // DLL handle
 HINSTANCE libHandle;
 libHandle = LoadLibrary( dll_name );
 if	( libHandle == NULL )
 	{
 	DLL_last_error = "DLL loading failed\n"
-	"(if this DLL is here, please check that CUDA DLLs are in the path)";
+	"please check that CUDA DLLs are in the path";
 	return 1;
 	}
 
@@ -181,9 +195,10 @@ void * module;
 CW_compile_load( device_handle, vectorAdd_kernel_src, &module, &cubin_size );
 printf("cubin size : %d\n", (int)cubin_size );
 
-// get the function addresses (only one so far)
-void * vectorAdd_func;
+// get the function addresses
+void * vectorAdd_func, * vectorSub_func;
 CW_get_func_addr( &vectorAdd_func, module, "vectorAdd" );
+CW_get_func_addr( &vectorSub_func, module, "vectorSub" );
 
 // device is ready,
 // prepare the testbench
@@ -211,8 +226,8 @@ for	( int i = 0; i < vectsize; ++i )
 	}
 
 // look at the randomness
-printf("A = { %g, %g, %g, %g, %g, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] );
-printf("B = { %g, %g, %g, %g, %g, ... }\n", h_B[0], h_B[1], h_B[2], h_B[3], h_B[4] );
+printf("A = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] );
+printf("B = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_B[0], h_B[1], h_B[2], h_B[3], h_B[4] );
 fflush(stdout);
 
 // Allocate the device input vectors A, B, C
@@ -226,7 +241,11 @@ CW_memcpy_HtoD( d_A, h_A, q_byte );
 CW_memcpy_HtoD( d_B, h_B, q_byte );
 
 // prepare an array of pointers to the arguments of the kernel function
-void *args[] = { (void *)(&d_A), (void *)(&d_B), (void *)(&d_C), (void *)(&vectsize) };
+void * args[4];		// C = A + B
+args[0] = (void *)(&d_A);
+args[1] = (void *)(&d_B);
+args[2] = (void *)(&d_C);
+args[3] = (void *)(&vectsize);
 
 // prepare block and grid dimensions
 int threadsPerBlock = 256;	// arbitrary, but better a multiple of 32
@@ -235,7 +254,6 @@ int blocksPerGrid = ( vectsize + threadsPerBlock - 1 ) / threadsPerBlock;
 
 printf("CUDA kernel launch with %d blocks of %d threads\n", blocksPerGrid, threadsPerBlock );
 fflush(stdout);
-
 // Let's go parallel !
 CW_launch( vectorAdd_func, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, args, NULL );
 // we could do somthing while waiting... but not much ;-)
@@ -246,24 +264,71 @@ fflush(stdout);
 // Copy the device result vector to the host memory.
 CW_memcpy_DtoH( h_C, d_C, q_byte );
 
-// Free device global memory
-CW_free( d_A );
-CW_free( d_B );
-CW_free( d_C );
-
-printf("C = { %g, %g, %g, %g, %g, ... }\n", h_C[0], h_C[1], h_C[2], h_C[3], h_C[4] );
+printf("C = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_C[0], h_C[1], h_C[2], h_C[3], h_C[4] );
 fflush(stdout);
 
 // Verify the calculation
 for	( int i = 0; i < vectsize; ++i )
 	{
-	if	( fabs( h_A[i] + h_B[i] - h_C[i] ) > 1e-5 )
+	if	( fabs( h_A[i] + h_B[i] - h_C[i] ) > 1e-6 )
 		{
 		fprintf(stderr, "Result verification failed at element %d!\n", i );
 		exit(1);
 		}
 	}
-printf("Test PASSED\n");
+printf("Test 1 (add) PASSED\n");
+
+// prepare another : C = C - A
+args[0] = (void *)(&d_C);
+args[1] = (void *)(&d_A);
+args[2] = (void *)(&d_C);
+args[3] = (void *)(&vectsize);
+
+printf("CUDA kernel launch with %d blocks of %d threads\n", blocksPerGrid, threadsPerBlock );
+fflush(stdout);
+CW_launch( vectorSub_func, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, args, NULL );
+CW_wait_sync();
+printf("Done\n");
+fflush(stdout);
+
+// Copy the device result vector to the host memory.
+CW_memcpy_DtoH( h_C, d_C, q_byte );
+printf("C = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_C[0], h_C[1], h_C[2], h_C[3], h_C[4] );
+fflush(stdout);
+
+// prepare another : C = C - B
+args[0] = (void *)(&d_C);
+args[1] = (void *)(&d_B);
+args[2] = (void *)(&d_C);
+args[3] = (void *)(&vectsize);
+
+printf("CUDA kernel launch with %d blocks of %d threads\n", blocksPerGrid, threadsPerBlock );
+fflush(stdout);
+CW_launch( vectorSub_func, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, args, NULL );
+CW_wait_sync();
+printf("Done\n");
+fflush(stdout);
+
+// Copy the device result vector to the host memory.
+CW_memcpy_DtoH( h_C, d_C, q_byte );
+printf("C = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_C[0], h_C[1], h_C[2], h_C[3], h_C[4] );
+fflush(stdout);
+
+// Free device global memory
+CW_free( d_A );
+CW_free( d_B );
+CW_free( d_C );
+
+// Verify the calculation
+for	( int i = 0; i < vectsize; ++i )
+	{
+	if	( fabs( h_C[i] ) > 1e-6 )
+		{
+		fprintf(stderr, "Result verification failed at element %d!\n", i );
+		exit(1);
+		}
+	}
+printf("Test 2 (sub-sub) PASSED\n");
 
 return 0;
 }
