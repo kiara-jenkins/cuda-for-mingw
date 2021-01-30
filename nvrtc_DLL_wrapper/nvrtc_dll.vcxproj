@@ -95,6 +95,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.c" />
+    <ClCompile Include="nvrtc_wrap.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="nvrtc_wrap.h" />
