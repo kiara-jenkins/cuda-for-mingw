@@ -9,6 +9,11 @@
 #define ZE_API __declspec(dllimport)
 #endif
 
+#ifndef __cuda_cuda_h__
+// this is provided to let people compile application programs without cuda.h
+#include "device_attributes.h"
+#endif
+
 // Exported functions declarations
 // Every function returns a status int (0 meaning success)
 // Every function prototype comes with a type definition for a pointer onto it
@@ -30,15 +35,18 @@ ZE_API int CW_init( int * device_handle, int * major, int * minor );
 // The application must allocate a buffer for the texte, and indicate its size
 ZE_API int CW_get_device_name( int device_handle, char * name, int name_size );
 
+// Get the value of a device attribute
+ZE_API int CW_get_device_attr( int device_handle, CUdevice_attribute index );
+
 // compile kernel source code to PTX assembly code (null-terminated ASCII)
 // memory allocation for PTXbuf is included (malloc), application can free it with free()
-ZE_API int CW_compile_PTX( int device_handle, const char *src, char **PTXbuf );
+ZE_API int CW_compile_PTX( int device_handle, const char *src, int, const char **, char **PTXbuf );
 
 // compile kernel source code to cubin (cuda binary executable) and load it into the device
 // memory allocation for cubin is done (malloc), then freed after load
 // Application must keep the module pointer, to be able to retrieve kernel function addresses
 // Cubin size is provided for information.
-ZE_API int CW_compile_load( int device_handle, const char *src, void **module, size_t *cubin_size );
+ZE_API int CW_compile_load( int device_handle, const char *src, int, const char **, void **module, size_t *cubin_size );
 
 // Retrieve the address of a previously compiled and loaded kernel function
 ZE_API int CW_get_func_addr( void ** func_addr, void * module, const char * func_name );
@@ -75,8 +83,9 @@ ZE_API int CW_wait_sync();
 // pointer types for run-time linking
 typedef int (*CW_init_type)( int *, int *, int * );
 typedef int (*CW_get_device_name_type)( int, char *, int );
-typedef int (*CW_compile_PTX_type)( int, const char *, char ** );
-typedef int (*CW_compile_load_type)( int, const char *, void **, size_t * );
+typedef int (*CW_get_device_attr_type)( int, CUdevice_attribute );
+typedef int (*CW_compile_PTX_type)( int, const char *, int, const char **, char ** );
+typedef int (*CW_compile_load_type)( int, const char *, int, const char **, void **, size_t * );
 typedef int (*CW_get_func_addr_type)( void **, void *, const char * );
 typedef int (*CW_malloc_type)( void **, size_t );
 typedef int (*CW_free_type)( void * );

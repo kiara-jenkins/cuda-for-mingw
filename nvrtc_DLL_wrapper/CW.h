@@ -8,7 +8,7 @@
 #include "nvrtc_wrap.h"
 
 // a class for C++ access to the "Cuda for Mingw" nvrtc wrapper DLL
-// this is to be included by the application program and compiled with MinGW64
+// this is to be included by the application program to be compiled with MinGW64
 class CW_t {
 public:
 // DLL import error handling
@@ -16,6 +16,7 @@ const char * DLL_last_error = "";
 // pointers to the imported functions
 CW_init_type  		init;
 CW_get_device_name_type get_device_name;
+CW_get_device_attr_type	get_device_attr;
 CW_compile_PTX_type	compile_PTX;
 CW_compile_load_type	compile_load;
 CW_get_func_addr_type	get_func_addr;
@@ -44,6 +45,9 @@ if	( this->init == NULL )
 this->get_device_name = (CW_get_device_name_type) GetProcAddress( libHandle, "CW_get_device_name" ); 
 if	( this->get_device_name == NULL )
 	{ DLL_last_error = "getting CW_get_device_name address failed"; return 1; }
+this->get_device_attr = (CW_get_device_attr_type) GetProcAddress( libHandle, "CW_get_device_attr" ); 
+if	( this->get_device_name == NULL )
+	{ DLL_last_error = "getting CW_get_device_attr address failed"; return 1; }
 this->compile_PTX = (CW_compile_PTX_type) GetProcAddress( libHandle, "CW_compile_PTX" ); 
 if	( this->compile_PTX == NULL )
 	{ DLL_last_error = "getting CW_compile_PTX address failed"; return 1; }

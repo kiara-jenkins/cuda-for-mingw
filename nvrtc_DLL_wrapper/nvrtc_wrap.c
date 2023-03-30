@@ -36,23 +36,28 @@ if	( err )
 }
 
 // compile kernel source to either cubin or PTX
-// result memory allocation is included (malloc)
-static int compile_src( int major, int minor, int binflag, const char *src, char **resu, size_t *resu_size )
+// compilation option "--gpu-architecture" is automatically included
+// calling program may provide other options in opt**, with the count of them in optc
+//	https://docs.nvidia.com/cuda/nvrtc/index.html#group__options
+// memory allocation for the result is automatically provided (malloc)
+static int compile_src( int major, int minor, int binflag, const char *src, int optc, const char **opt, char **resu, size_t *resu_size )
 {
 // prepare compilation options
 char option[256];
 snprintf( option, sizeof(option), "--gpu-architecture=%s_%d%d", (binflag?"sm":"compute"), major, minor );
-char * options[2] = { option, NULL };
-// printf( "%s\n", options[0] );
+const char * options[64];
+options[0] = option;
+for	( int i = 0; ( i < optc ) && ( i < 63 ); i++ )
+	options[i+1] = opt[i];
 
-// creer l'objet "nvrtcprogram"
+// create the "nvrtcprogram" object
 nvrtcProgram prog;
 CHEK2( nvrtcCreateProgram( &prog, src, "jln", 0, NULL, NULL ) );
 
-// compiler
-nvrtcResult retval = nvrtcCompileProgram( prog, 1, options );
+// compile
+nvrtcResult retval = nvrtcCompileProgram( prog, optc+1, options );
 
-// obtenir le log
+// get the log
 size_t logSize;
 CHEK2( nvrtcGetProgramLogSize( prog, &logSize ) );
 if	( logSize > 1 )
@@ -105,26 +110,35 @@ if	( deviceCount == 0 )
 CHEK( cuDeviceGet( device_handle, 0 ) );	// 0 c'est le premier trouve
 CHEK( cuDeviceGetAttribute( major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, *device_handle ) );
 CHEK( cuDeviceGetAttribute( minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, *device_handle ) );
+
 return 0;
 }
 
 // Get the name of a previously connected device
-// The application must allocate a buffer for the texte, and indicate its size
+// The application must first allocate a buffer for the texte, and indicate its size
 ZE_API int CW_get_device_name( int device_handle, char * name, int name_size )
 {
 CHEK( cuDeviceGetName( name, name_size, device_handle ) );
 return 0;
 }
 
+// Get the value of a device attribute
+ZE_API int CW_get_device_attr( int device_handle, CUdevice_attribute index )
+{
+int attrib;
+CHEK( cuDeviceGetAttribute( &attrib, index, device_handle ) );
+return attrib;
+}
+
 // Compile kernel source code to PTX assembly code (null-terminated ASCII)
 // for inspection/documentation purpose
 // memory allocation for PTXbuf is included (malloc), application can free it with free()
-ZE_API int CW_compile_PTX( int device_handle, const char *src, char **PTXbuf )
+ZE_API int CW_compile_PTX( int device_handle, const char *src, int optc, const char **opt, char **PTXbuf )
 {
 int major, minor, retval; size_t PTXsize;
 CHEK( cuDeviceGetAttribute( &major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device_handle ) );
 CHEK( cuDeviceGetAttribute( &minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device_handle ) );
-retval = compile_src( major, minor, 0, src, PTXbuf, &PTXsize );
+retval = compile_src( major, minor, 0, src, optc, opt, PTXbuf, &PTXsize );
 return retval;
 }
 
@@ -132,13 +146,13 @@ return retval;
 // memory allocation for cubin is done (malloc), then freed after load
 // Application must keep the module pointer, to be able to retrieve kernel function addresses
 // Cubin size is provided for information.
-ZE_API int CW_compile_load( int device_handle, const char *src, void **module, size_t *cubin_size )
+ZE_API int CW_compile_load( int device_handle, const char *src, int optc, const char **opt, void **module, size_t *cubin_size )
 {
 int major, minor, retval; char * cubin;
 CHEK( cuDeviceGetAttribute( &major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device_handle ) );
 CHEK( cuDeviceGetAttribute( &minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device_handle ) );
 // compile
-retval = compile_src( major, minor, 1, src, &cubin, cubin_size );
+retval = compile_src( major, minor, 1, src, optc, opt, &cubin, cubin_size );
 //load
 CUcontext context;
 CUmodule lemodule;
