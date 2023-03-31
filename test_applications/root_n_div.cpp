@@ -52,6 +52,39 @@ printf("cubin size : %d\n", (int)cubin_size );
 return module;
 }
 
+static unsigned long long Xdrand48 = 0x330E;
+
+double my_drand48( void )
+{
+Xdrand48 *= 0x5DEECE66DLL;
+Xdrand48 += 0xB;
+Xdrand48 &= 0xFFFFFFFFFFFFLL;
+return( (double)Xdrand48 / (double)(0x1000000000000LL) );
+}
+
+void my_srand48( long seedval )
+{
+Xdrand48 = (unsigned long )seedval;
+Xdrand48 <<= 16;
+Xdrand48 |= 0x330E;
+Xdrand48 &= 0xFFFFFFFFFFFFLL;
+}
+
+// generate positive random numbers uniformly distributed on a log scale
+// between 1e-12 and 1e12 
+static void gen_log_random( float * A, int N )
+{
+double d;
+for	( int i = 0; i < N; i++ )
+	{
+	d = my_drand48();
+	d -= 0.5;		// center
+	d *= 24.0;		// expand to [-12:12]
+	d = pow( 10.0, d );
+	A[i] = (float)d;
+	}
+}
+
 const char * kernel_src[] = {
 // kernel_src[0] : A[i] non optimise
 "extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L, int N )\n\
@@ -194,14 +227,14 @@ if	( h_A == NULL || h_J == NULL || h_K == NULL || h_L == NULL )
 	exit(1);
 	}
 
-// Initialize the input data
-for	( int i = 0; i < gridsize; ++i )
-	{
-	h_A[i] = rand() / (float)(RAND_MAX);
-	}
+// create random input data
+gen_log_random( h_A, gridsize );
+
+// for	( int i = 0; i < gridsize; ++i )
+//	h_A[i] = rand() / (float)(RAND_MAX);
 
 // look at the randomness
-// printf("A = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] );
+printf("A = { %g, %g, %g, %g, %g, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] );
 fflush(stdout);
 
 // Allocate the device input and output vectors
@@ -233,18 +266,51 @@ CW.memcpy_DtoH( h_L, d_L, q_byte );
 // printf("J = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_J[0], h_J[1], h_J[2], h_J[3], h_J[4] );
 fflush(stdout);
 
-// Verify the calculation
+double minerrf, maxerrf, errf;
+double minerrd, maxerrd, errd;
+float predictf; double predictd;
+// Verify the rsqrt calculation
+minerrf = 1.0; maxerrf = 0.0;
+minerrd = 1.0; maxerrd = 0.0;
 for	( int i = 0; i < gridsize; ++i )
 	{
-	double err = double(h_J[i]) - 1.0/sqrt( double(h_A[i]) );
-	if	( fabs( err ) > 2e-6 )
-		{
-		fprintf(stderr, "Verification failed at element %d, err = %g\n", i, err );
-		exit(1);
-		}
+	predictf = (float)1.0 / (float)sqrt( h_A[i] );
+	predictd = 1.0 / sqrt( (double)h_A[i] );
+	errf = ( h_J[i] - predictf ) / predictf;
+	errd = ( (double)h_J[i] - predictd ) / predictd;
+	if ( errf < minerrf ) minerrf = errf; else if ( errf > maxerrf ) maxerrf = errf;
+	if ( errd < minerrd ) minerrd = errd; else if ( errd > maxerrd ) maxerrd = errd;
 	}
-printf("Test 1 PASSED\n");
-
+printf("Relative error vs float  IEEE-754 for 1/sqrt : %g to %g\n", minerrf, maxerrf );
+printf("Relative error vs double IEEE-754 for 1/sqrt : %g to %g\n", minerrd, maxerrd );
+// Verify the sqrt calculation
+minerrf = 1.0; maxerrf = 0.0;
+minerrd = 1.0; maxerrd = 0.0;
+for	( int i = 0; i < gridsize; ++i )
+	{
+	predictf = (float)sqrt( h_A[i] );
+	predictd = sqrt( (double)h_A[i] );
+	errf = ( h_K[i] - predictf ) / predictf;
+	errd = ( (double)h_K[i] - predictd ) / predictd;
+	if ( errf < minerrf ) minerrf = errf; else if ( errf > maxerrf ) maxerrf = errf;
+	if ( errd < minerrd ) minerrd = errd; else if ( errd > maxerrd ) maxerrd = errd;
+	}
+printf("Relative error vs float  IEEE-754 for sqrt   : %g to %g\n", minerrf, maxerrf );
+printf("Relative error vs double IEEE-754 for sqrt   : %g to %g\n", minerrd, maxerrd );
+// Verify the 1/x calculation
+minerrf = 1.0; maxerrf = 0.0;
+minerrd = 1.0; maxerrd = 0.0;
+for	( int i = 0; i < gridsize; ++i )
+	{
+	predictf = (float)1.0 / h_A[i];
+	predictd = 1.0 / (double)h_A[i];
+	errf = ( h_L[i] - predictf ) / predictf;
+	errd = ( (double)h_L[i] - predictd ) / predictd;
+	if ( errf < minerrf ) minerrf = errf; else if ( errf > maxerrf ) maxerrf = errf;
+	if ( errd < minerrd ) minerrd = errd; else if ( errd > maxerrd ) maxerrd = errd;
+	}
+printf("Relative error vs float  IEEE-754 for 1/x    : %g to %g\n", minerrf, maxerrf );
+printf("Relative error vs double IEEE-754 for 1/x    : %g to %g\n", minerrd, maxerrd );
 
 return 0;
 }
