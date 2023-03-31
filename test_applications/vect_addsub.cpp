@@ -1,4 +1,4 @@
-/* g++ -Wall -O2 -I../nvrtc_DLL_wrapper -o appli.exe appli.cpp
+/* g++ -Wall -O2 -I../nvrtc_DLL_wrapper -o addsub.exe vect_addsub.cpp
  *
  */
 #include <windows.h>
