@@ -1,4 +1,4 @@
-/* g++ -Wall -O2 -I../nvrtc_DLL_wrapper -o root.exe root_n_div.cpp
+/* g++ -Wall -O3 -I../nvrtc_DLL_wrapper -o root.exe root_n_div.cpp
  *
  */
 #include <windows.h>
@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <math.h>
+#include <time.h>	// experimental
 
 #include "cli_parse.h"
 #include "CW.h"
@@ -85,6 +86,35 @@ for	( int i = 0; i < N; i++ )
 	}
 }
 
+void dump_time( timespec * t )
+{
+printf("%u s + %d ns\n", (unsigned int)t->tv_sec, (int)t->tv_nsec );
+}
+
+double time_diff( timespec * start, timespec * end )
+{
+timespec temp;
+if	( ( end->tv_nsec - start->tv_nsec ) < 0 )
+	{
+	temp.tv_sec  = end->tv_sec - start->tv_sec - 1;
+	temp.tv_nsec = 1000000000 + end->tv_nsec - start->tv_nsec;
+	}
+else	{
+	temp.tv_sec  = end->tv_sec  - start->tv_sec;
+	temp.tv_nsec = end->tv_nsec - start->tv_nsec;
+	}
+double usec = temp.tv_sec * 1000000.0 + (double)temp.tv_nsec * 0.001;
+return usec;
+}
+
+/* clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time1);
+CLOCK_REALTIME, a system-wide realtime clock.
+CLOCK_PROCESS_CPUTIME_ID, high-resolution timer provided by the CPU for each process.
+CLOCK_THREAD_CPUTIME_ID, high-resolution timer provided by the CPU for each of the threads.
+CLOCK_MONOTONIC is affected by NTP's time adjustment (time slewing). It won't jump, however. – 
+CLOCK_MONOTONIC_RAW, which really isn't affected by NTP
+*/
+
 const char * kernel_src[] = {
 // kernel_src[0] : A[i] non optimise
 "extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L, int N )\n\
@@ -122,10 +152,20 @@ const char * kernel_src[] = {
  }"
 };
 
+const char * usage = "Options:\n\
+    -D <DLL pathname>\n\
+    -G <grid size>      # total number of threads\n\
+    -B <block size>     # number of threads per block\n\
+    -O <optimization>   # f|z|a\n\
+    -K <kernel src #>   # kernel variant\n\
+    -d                  # dump device attributes\n\
+    -p                  # dump PTX source code\n\
+";
+
 int main( int argc, char ** argv )
 {
 // 	parsing CLI arguments
-cli_parse * lepar = new cli_parse( argc, (const char **)argv, "DGOK" );
+cli_parse * lepar = new cli_parse( argc, (const char **)argv, "DGBOK" );
 // parsing is done, retrieve the args
 const char * val;
 
@@ -138,6 +178,11 @@ if	( ( val = lepar->get('D') ) )
 int gridsize = 128;
 if	( ( val = lepar->get('G') ) )
 	gridsize = atoi(val);
+
+// block size (number of threads per block)
+int threadsPerBlock = 128;	// arbitrary, but better a multiple of 32
+if	( ( val = lepar->get('B') ) )
+	threadsPerBlock = atoi(val);
 
 // cuda compilation options
 char opt_compil_opt = ' ';
@@ -155,19 +200,24 @@ if	( opt_kernel > int( sizeof( kernel_src ) / sizeof( void * ) ) )
 int opt_device_dump = 0;
 if	( lepar->get('d') )
 	opt_device_dump = 1;
+
 // produce and print PTX asm source code
 int opt_ptx = 0;
 if	( lepar->get('p') )
 	opt_ptx = 1;
 
+// help
+if	( lepar->get('h') )
+	{ printf( usage ); return 0; }
 // prepare block and grid dimensions
-int threadsPerBlock = 128;	// arbitrary, but better a multiple of 32
-// division with excess rounding
+// division with excess rounding to multiple of 32
+threadsPerBlock = ( threadsPerBlock + 31 ) / 32;
+threadsPerBlock *= 32;
+// division with excess rounding to multiple of threadsPerBlock
 int blocksPerGrid = ( gridsize + threadsPerBlock - 1 ) / threadsPerBlock;
 gridsize = blocksPerGrid * threadsPerBlock;
 printf("Grid : %d blocks of %d threads each, total %d threads\n", blocksPerGrid, threadsPerBlock, gridsize );
 fflush(stdout);
-
 
 CW_t CW;
 
@@ -219,9 +269,13 @@ float *h_A = (float *)malloc(q_byte);
 float *h_J = (float *)malloc(q_byte);
 float *h_K = (float *)malloc(q_byte);
 float *h_L = (float *)malloc(q_byte);
+// Allocate the host verification vectors
+float *v_J = (float *)malloc(q_byte);
+float *v_K = (float *)malloc(q_byte);
+float *v_L = (float *)malloc(q_byte);
 
 // Verify that allocations succeeded
-if	( h_A == NULL || h_J == NULL || h_K == NULL || h_L == NULL )
+if	( h_A == NULL || h_J == NULL || h_K == NULL || h_L == NULL || v_J == NULL || v_K == NULL || v_L == NULL )
 	{
 	fprintf(stderr, "Failed to allocate host vectors!\n");
 	exit(1);
@@ -229,13 +283,14 @@ if	( h_A == NULL || h_J == NULL || h_K == NULL || h_L == NULL )
 
 // create random input data
 gen_log_random( h_A, gridsize );
-
-// for	( int i = 0; i < gridsize; ++i )
-//	h_A[i] = rand() / (float)(RAND_MAX);
-
 // look at the randomness
-printf("A = { %g, %g, %g, %g, %g, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] );
-fflush(stdout);
+printf("A = { %g, %g, %g, %g, %g, ... }\n", h_A[0], h_A[1], h_A[2], h_A[3], h_A[4] ); fflush(stdout);
+
+timespec time0, time1, time2, time3;
+
+printf("CUDA kernel launch\n" ); fflush(stdout);
+
+clock_gettime( CLOCK_REALTIME, &time0 );
 
 // Allocate the device input and output vectors
 void * d_A,  * d_J,  * d_K,  * d_L;
@@ -250,22 +305,42 @@ CW.memcpy_HtoD( d_A, h_A, q_byte );
 // prepare an array of pointers to the arguments of the kernel function
 void * args[] = { (void *)(&d_A), (void *)(&d_J), (void *)(&d_K), (void *)(&d_L), (void *)(&gridsize) };
 
-
-printf("CUDA kernel launch\n" ); fflush(stdout);
+clock_gettime( CLOCK_REALTIME, &time1 );
 // Let's go parallel !
 CW.launch( ker_1_func, blocksPerGrid, 1, 1, threadsPerBlock, 1, 1, 0, NULL, args, NULL );
 // CPU thread is blocked here
 CW.wait_sync();
-printf("Done\n"); fflush(stdout);
+clock_gettime( CLOCK_REALTIME, &time2 );
 
 // Copy the device result vectors to the host memory.
 CW.memcpy_DtoH( h_J, d_J, q_byte );
 CW.memcpy_DtoH( h_K, d_K, q_byte );
 CW.memcpy_DtoH( h_L, d_L, q_byte );
 
-// printf("J = { %.7f, %.7f, %.7f, %.7f, %.7f, ... }\n", h_J[0], h_J[1], h_J[2], h_J[3], h_J[4] );
+clock_gettime( CLOCK_REALTIME, &time3 );
+
+printf("GPU total  time %g microseconds\n", time_diff( &time0, &time3 ) );
+printf("GPU kernel time %g microseconds\n", time_diff( &time1, &time2 ) );
 fflush(stdout);
 
+// do the same calculations with 1 CPU thread
+clock_gettime( CLOCK_REALTIME, &time0 );
+float A, J, K, L;
+for	( int i = 0; i < gridsize; ++i )
+	{
+	A = h_A[i];
+	J = (float)1.0 / (float)sqrt( A );
+	K = (float)sqrt( A );
+	L = (float)1.0 / A;
+	v_J[i] = J;
+	v_K[i] = K;
+	v_L[i] = L;
+	}
+clock_gettime( CLOCK_REALTIME, &time1 );
+
+printf("CPU 1 thread    %g microseconds\n", time_diff( &time0, &time1 ) );
+
+// compute rounding errors
 double minerrf, maxerrf, errf;
 double minerrd, maxerrd, errd;
 float predictf; double predictd;
@@ -274,7 +349,7 @@ minerrf = 1.0; maxerrf = 0.0;
 minerrd = 1.0; maxerrd = 0.0;
 for	( int i = 0; i < gridsize; ++i )
 	{
-	predictf = (float)1.0 / (float)sqrt( h_A[i] );
+	predictf = v_J[i];
 	predictd = 1.0 / sqrt( (double)h_A[i] );
 	errf = ( h_J[i] - predictf ) / predictf;
 	errd = ( (double)h_J[i] - predictd ) / predictd;
@@ -288,7 +363,7 @@ minerrf = 1.0; maxerrf = 0.0;
 minerrd = 1.0; maxerrd = 0.0;
 for	( int i = 0; i < gridsize; ++i )
 	{
-	predictf = (float)sqrt( h_A[i] );
+	predictf = v_K[i];
 	predictd = sqrt( (double)h_A[i] );
 	errf = ( h_K[i] - predictf ) / predictf;
 	errd = ( (double)h_K[i] - predictd ) / predictd;
@@ -302,7 +377,7 @@ minerrf = 1.0; maxerrf = 0.0;
 minerrd = 1.0; maxerrd = 0.0;
 for	( int i = 0; i < gridsize; ++i )
 	{
-	predictf = (float)1.0 / h_A[i];
+	predictf = v_L[i];
 	predictd = 1.0 / (double)h_A[i];
 	errf = ( h_L[i] - predictf ) / predictf;
 	errd = ( (double)h_L[i] - predictd ) / predictd;
@@ -311,6 +386,7 @@ for	( int i = 0; i < gridsize; ++i )
 	}
 printf("Relative error vs float  IEEE-754 for 1/x    : %g to %g\n", minerrf, maxerrf );
 printf("Relative error vs double IEEE-754 for 1/x    : %g to %g\n", minerrd, maxerrd );
+
 
 return 0;
 }
