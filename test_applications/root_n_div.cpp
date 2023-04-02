@@ -117,7 +117,7 @@ CLOCK_MONOTONIC_RAW, which really isn't affected by NTP
 
 const char * kernel_src[] = {
 // kernel_src[0] : A[i] non optimise
-"extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L, int N )\n\
+"extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L )\n\
  {\
  int i = blockDim.x * blockIdx.x + threadIdx.x;\n\
  J[i] = 1/sqrt(A[i]);\
@@ -125,7 +125,7 @@ const char * kernel_src[] = {
  L[i] = 1.0/A[i];\
  }",
 // kernel_src[1] : A[i] optimise a la mano
-"extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L, int N )\n\
+"extern \"C\" __global__ void ker_1( const float *A, float *J, float *K, float *L )\n\
  {\
  int i = blockDim.x * blockIdx.x + threadIdx.x;\n\
  float Ai = A[i];\
@@ -134,7 +134,7 @@ const char * kernel_src[] = {
  L[i] = 1.0/Ai;\
  }",
 // kernel_src[2] : A[i] optimise par restrict
-"extern \"C\" __global__ void ker_1( const float * __restrict__ A, float * __restrict__ J, float * __restrict__ K, float * __restrict__ L, int N )\n\
+"extern \"C\" __global__ void ker_1( const float * __restrict__ A, float * __restrict__ J, float * __restrict__ K, float * __restrict__ L )\n\
  {\
  int i = blockDim.x * blockIdx.x + threadIdx.x;\n\
  J[i] = 1/sqrt(A[i]);\
@@ -142,7 +142,7 @@ const char * kernel_src[] = {
  L[i] = 1.0/A[i];\
  }",
 // kernel_src[3] : rsqrtf et sqrtf
-"extern \"C\" __global__ void ker_1( const float * __restrict__ A, float * __restrict__ J, float * __restrict__ K, float * __restrict__ L, int N )\n\
+"extern \"C\" __global__ void ker_1( const float * __restrict__ A, float * __restrict__ J, float * __restrict__ K, float * __restrict__ L )\n\
  {\
  int i = blockDim.x * blockIdx.x + threadIdx.x;\n\
  float Ai = A[i];\
@@ -303,7 +303,7 @@ CW.malloc( &d_L, q_byte );
 CW.memcpy_HtoD( d_A, h_A, q_byte );
 
 // prepare an array of pointers to the arguments of the kernel function
-void * args[] = { (void *)(&d_A), (void *)(&d_J), (void *)(&d_K), (void *)(&d_L), (void *)(&gridsize) };
+void * args[] = { (void *)(&d_A), (void *)(&d_J), (void *)(&d_K), (void *)(&d_L) };
 
 clock_gettime( CLOCK_REALTIME, &time1 );
 // Let's go parallel !
