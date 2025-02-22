@@ -226,7 +226,7 @@ if	( dll_err )
 	{
 	fprintf( stderr, "trying DLL %s, error: %s\n", dll_name, CW.DLL_last_error );
 	if	( dll_err == 2 )
-		printf("try something like export PATH=$PATH:'/c/Program Files/CUDA/bin'\n");
+		printf("try export PATH=$PATH:'/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.8/bin'\n");
 	exit(1);
 	}
 
